@@ -78,8 +78,6 @@ async function launchBrowser() {
     '--disable-default-apps',
     '--disable-extensions',
     '--disable-sync',
-    '--disable-blink-features=AutomationControlled',
-    '--lang=en-US,en',
   ];
 
   let lastErr;
@@ -1955,6 +1953,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
   let stoppedEarly = false;
   let loginFailed = false;
   let botBlocked = null; // title of the security-check page that would not go away
+  let securitySkipped = 0; // other pages that only showed a security check
   let budgetExceededFlag = false;
 
   // Store raw HTML & base URL for each captured page so we can rewrite all links after crawling
@@ -2092,13 +2091,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
       locale: 'en-US',
       extraHTTPHeaders: { 'Accept-Language': 'en-US,en;q=0.9' },
     });
-    await context.addInitScript(() => {
-      try {
-        Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => undefined });
-        if (!window.chrome) window.chrome = { runtime: {} };
-        Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
-      } catch {}
-    });
+
 
     // Snapshot original SSR inline `style` attributes, force WebGL preserveDrawingBuffer for 3D canvas capture,
     // and guard against React 18 unmounting #root on async WebGL/network errors
@@ -2341,6 +2334,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
           };
           if (await readCheck()) {
             if (!isFirstPage) {
+              securitySkipped++;
               emitProgress({ log: `Skipped ${currentUrl}: the site showed a security check`, type: 'warn' });
               continue;
             }
@@ -2545,6 +2539,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
         const htmlStr = await res.text();
         const finalPageUrl = res.url || targetUrl;
         if (isBotCheckHtml(htmlStr)) {
+          securitySkipped++;
           emitProgress({ log: `Skipped ${targetUrl}: the site showed a security check`, type: 'warn' });
           return;
         }
@@ -3129,6 +3124,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
     budgetExceeded: Boolean(budgetExceededFlag),
     signedIn: authMode,
     scriptsRemoved: Boolean(stripScripts),
+    securitySkipped,
   };
 
   emitProgress({

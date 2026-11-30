@@ -737,6 +737,7 @@ app.post('/api/website-downloads', auth.requireAuth, (req, res) => {
           assets: summary.assetsCount,
           zip_size_bytes: summary.sizeBytes,
           stopped_early: Boolean(summary.stoppedEarly),
+          options: { ...(rec.options || {}), securitySkipped: summary.securitySkipped || 0 },
           finished_at: new Date().toISOString(),
           progress: { pct: 100, title: 'Ready' },
         });

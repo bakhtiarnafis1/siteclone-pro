@@ -306,7 +306,7 @@
     const { compact = false, admin = false } = opts;
     const st = STATUS[d.status] || STATUS.queued;
     const active = isActive(d);
-    const label = d.status === 'queued' && d.queue_position ? `Waiting · #${d.queue_position}` : st.label;
+    const label = d.status === 'queued' && d.queue_position ? `Waiting · #${d.queue_position}` : d.error_code === 'BOT_PROTECTED' ? 'Blocked by the site' : st.label;
     const sIdx = stepIndex(d);
     const head = `
       <div class="flex flex-col gap-3 sm:flex-row sm:items-start">
@@ -375,8 +375,15 @@
                 ${d.finished_at ? `<span class="flex items-center gap-1.5"><i data-lucide="timer" class="h-3.5 w-3.5 text-dim"></i>${elapsedOf(d)}</span>` : ''}
                 ${d.zip_available && d.zip_expires_at ? `<span class="flex items-center gap-1.5" title="ZIP files are deleted automatically after 24 hours"><i data-lucide="hourglass" class="h-3.5 w-3.5 text-dim"></i>Available until ${esc(fmtDate(d.zip_expires_at))}</span>` : ''}
                 ${d.stopped_early ? `<span class="badge bg-amber-300/10 text-amber-200">Stopped early</span>` : ''}
+                ${d.options?.securitySkipped ? `<span class="badge bg-amber-300/10 text-amber-200" title="These pages showed a security check instead of their content">${plural(d.options.securitySkipped, 'page')} skipped by a security check</span>` : ''}
               </div>
               ${!compact && found ? `<p class="mt-2 text-xs text-dim">This website has more pages than your limit. Choose a higher “Maximum pages” to save more.</p>` : ''}`
+            : d.error_code === 'BOT_PROTECTED'
+            ? `<div class="notice warn mt-3"><i data-lucide="shield-alert" class="mt-0.5 h-4 w-4 shrink-0"></i><div>
+                 <p class="font-semibold">This website only allows real visitors right now</p>
+                 <p class="mt-1">It showed a security check (“verify you are human”) that didn’t clear by itself, so no copy was made — this download was <b>not counted</b>.</p>
+                 <p class="mt-1 opacity-80">Try again later (some sites switch this off after a while). If it is your own website, allow-list the downloader in your Cloudflare / Vercel firewall or pause bot protection, then try again.</p>
+               </div></div>`
             : `<p class="mt-3 text-[13px] text-rose-300">${esc(d.error_message || 'The download failed.')}</p>
                ${ERROR_HINTS[d.error_code] && !String(d.error_message || '').includes('try again') ? `<p class="mt-1 text-xs text-dim">${esc(ERROR_HINTS[d.error_code])}</p>` : ''}
                ${d.error_code !== 'STOPPED' ? `<p class="mt-1 text-[11px] text-dim">A download that fails is not counted.</p>` : ''}`
