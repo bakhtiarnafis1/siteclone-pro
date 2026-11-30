@@ -226,6 +226,7 @@
     INVALID_INPUT: 'Check the website address, or paste the cookie export again (Cookie-Editor → Export → JSON).',
     ROBOTS_DISALLOWED: 'If you are allowed to copy this website, tick “Ignore robots.txt” under More options and try again.',
     SERVER_RESTART: 'Start the download again — it was not counted.',
+    BOT_PROTECTED: 'Sites behind Cloudflare / Vercel bot protection only allow real visitors. Try again later, or if it is your site, allow-list the downloader first.',
   };
   const STEPS = ['Queued', 'Crawling pages', 'Packing ZIP', 'Ready'];
   const stepIndex = (d) => ({ queued: 0, running: 1, processing: 2, completed: 4 }[d.status] ?? 1);

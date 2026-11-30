@@ -47,6 +47,16 @@ async function mapWithConcurrency(items, limit, fn) {
 /**
  * Launch Chromium using Playwright (automatically falls back to system Edge or Chrome)
  */
+// Bot-protection / "verify you are human" pages (Cloudflare, Vercel, DDoS-Guard, Sucuri, PerimeterX, DataDome, Imperva…)
+const BOT_TITLE_RE = /just a moment|attention required|vercel security checkpoint|security checkpoint|checking your browser|verify(ing)? you are (a )?human|are you a robot|ddos-guard|access denied|please wait while we|one more step|pardon our interruption|request unsuccessful/i;
+const BOT_HTML_RE = /cf_chl_opt|\/cdn-cgi\/challenge-platform|cf-turnstile|_vercel\/security|vercel-challenge|ddos-guard|sucuri_cloudproxy|px-captcha|captcha-delivery\.com|geo\.captcha-delivery|_Incapsula_Resource|hcaptcha\.com\/1\/api|challenges\.cloudflare\.com/i;
+function isBotCheckHtml(html, title = '') {
+  const t = String(title || (String(html).match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '');
+  const text = String(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (BOT_TITLE_RE.test(t) && text.length < 3000) return true;
+  return BOT_HTML_RE.test(String(html).slice(0, 300000)) && text.length < 1500;
+}
+
 async function launchBrowser() {
   const candidates = [
     { headless: true },
@@ -68,6 +78,8 @@ async function launchBrowser() {
     '--disable-default-apps',
     '--disable-extensions',
     '--disable-sync',
+    '--disable-blink-features=AutomationControlled',
+    '--lang=en-US,en',
   ];
 
   let lastErr;
@@ -1942,6 +1954,7 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
   }
   let stoppedEarly = false;
   let loginFailed = false;
+  let botBlocked = null; // title of the security-check page that would not go away
   let budgetExceededFlag = false;
 
   // Store raw HTML & base URL for each captured page so we can rewrite all links after crawling
@@ -2076,6 +2089,15 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
     const context = await browser.newContext({
       ...contextOptions,
       ignoreHTTPSErrors: true,
+      locale: 'en-US',
+      extraHTTPHeaders: { 'Accept-Language': 'en-US,en;q=0.9' },
+    });
+    await context.addInitScript(() => {
+      try {
+        Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => undefined });
+        if (!window.chrome) window.chrome = { runtime: {} };
+        Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+      } catch {}
     });
 
     // Snapshot original SSR inline `style` attributes, force WebGL preserveDrawingBuffer for 3D canvas capture,
@@ -2308,6 +2330,35 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
         await page.waitForLoadState('load', { timeout: isFirstPage ? 1400 : 800 }).catch(() => {});
         await page.waitForTimeout(isFirstPage ? 500 : 250);
 
+        // Security check ("Just a moment…", Vercel checkpoint…): give it time to clear by itself
+        {
+          const readCheck = async () => {
+            try {
+              return isBotCheckHtml(await page.content(), await page.title());
+            } catch {
+              return false;
+            }
+          };
+          if (await readCheck()) {
+            if (!isFirstPage) {
+              emitProgress({ log: `Skipped ${currentUrl}: the site showed a security check`, type: 'warn' });
+              continue;
+            }
+            emitProgress({ title: 'The website is showing a security check — waiting for it to clear…', log: 'Security check detected; waiting up to 20 s', type: 'warn' });
+            let cleared = false;
+            for (let w = 0; w < 10 && !cleared; w++) {
+              await page.waitForTimeout(2000);
+              cleared = !(await readCheck());
+            }
+            if (!cleared) {
+              botBlocked = (await page.title().catch(() => '')) || 'security check';
+              break;
+            }
+            await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+            emitProgress({ log: 'Security check passed', type: 'info' });
+          }
+        }
+
         // Signed-in mode: if the site bounced us to a login screen, the session did not work
         if (authMode && isFirstPage) {
           await page.waitForTimeout(1500);
@@ -2493,6 +2544,10 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
 
         const htmlStr = await res.text();
         const finalPageUrl = res.url || targetUrl;
+        if (isBotCheckHtml(htmlStr)) {
+          emitProgress({ log: `Skipped ${targetUrl}: the site showed a security check`, type: 'warn' });
+          return;
+        }
         const rawPath = path.join(rawDir, `${capturedPages.length}.html`);
         fs.writeFileSync(rawPath, htmlStr, 'utf8');
         capturedPages.push({
@@ -2580,6 +2635,12 @@ async function runCloneJobInner(timers, jobId, options, paths, rawEmitProgress) 
   }
 
   checkCancelled();
+  if (botBlocked) {
+    throw codedError(
+      'BOT_PROTECTED',
+      `This website is protected by a security check ("${String(botBlocked).slice(0, 60)}") that blocks automated downloads, so no copy was made. If it is your own website, allow-list the downloader in your Cloudflare/Vercel firewall or pause bot protection, then try again. This download was not counted.`
+    );
+  }
   if (loginFailed) {
     throw codedError(
       'LOGIN_FAILED',

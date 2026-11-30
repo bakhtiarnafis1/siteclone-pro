@@ -41,6 +41,10 @@ function resolveFile(urlPath) {
 
 const server = http.createServer((req, res) => {
   const file = resolveFile(req.url || '/');
+  if (!file && /[?&]_rsc=/.test(req.url || '')) {
+    res.writeHead(204);
+    return res.end();
+  }
   if (!file) {
     const fallback = path.join(ROOT, '404.html');
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
